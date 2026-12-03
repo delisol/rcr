@@ -18,7 +18,7 @@ library(rlang)
 # end user-defined functions
 
 # enter the last Stripe deposit in gnucash
-dteLastGnu <- '2026-10-09'
+dteLastGnu <- '2026-11-13'
 
 # start with clean auth plate
 gs4_deauth()
@@ -145,8 +145,38 @@ df <-
 assign(dynName, df)
 dynName <- ''
 
+dynName <- 'donation_jf'
+df <-
+  read_sheet(
+    'https://docs.google.com/spreadsheets/d/13WEO9LCOGeSribx7EurjkTf0asIjTsSwve2nswMKdAU',
+    sheet = 'Form responses'
+  ) %>%
+  clean_names() %>%
+  rename_with(~ str_remove(.x, '^full_name_'), starts_with('full_name_')) %>%
+  #  mutate(name = sprintf('%s %s' , first_name , last_name)) %>%
+  mutate(today = as.Date(submission_date)) %>%
+  mutate(donation_amount = your_donation) %>%
+  mutate(fee_num = donation_amount) %>%
+  mutate(event = 'donation') %>%
+  select(
+    first_name,
+    last_name,
+    email,
+    event,
+    submission_id,
+    today,
+    fee_num,
+    #    additional_donation_optional
+  ) %>%
+  mutate(sce = dynName) %>%
+  mutate(acct = event) %>%
+  relocate(sce, .after = last_col())
+assign(dynName, df)
+dynName <- ''
+
+
 jotform_regis <-
-  bind_rows(form_responses, `concert tickets`)
+  bind_rows(form_responses, `concert tickets`, donation_jf)
 
 payouts_plus_jf <- left_join(
   payouts_plus %>%
@@ -159,12 +189,19 @@ payouts_plus_jf <- left_join(
 forGnucash <-
   payouts_plus_jf %>%
   #  filter(transfer_date_utc != as.Date('2026-09-23')) %>% # filter out sqsp transaction
-  rename(regis_fee = amount, fee_cc = fee, score_fee = fee_score) %>%
+  rename(
+    event_or_donation_fee = amount,
+    fee_cc = fee,
+    score_fee = fee_score
+  ) %>%
   ########### create bank account ###########
   mutate(acct = case_when(type == 'payout' ~ '1Bank', TRUE ~ acct)) %>%
-  mutate(regis_fee = -regis_fee, score_fee = -score_fee) %>%
+  mutate(
+    event_or_donation_fee = -event_or_donation_fee,
+    score_fee = -score_fee
+  ) %>%
   pivot_longer(
-    cols = c(regis_fee, score_fee, fee_cc),
+    cols = c(event_or_donation_fee, score_fee, fee_cc),
     names_to = 'charge_type',
     values_to = 'amt_acct'
   ) %>%
@@ -234,7 +271,32 @@ forGnucash <-
     } else {
       .
     }
-  }
+  } %>%
+  # corrections for Gary Cannon's donation which was done on Squarespace
+  # that portal is no longer operative
+  # adding Dick Yates donation
+  {
+    if (dteLastGnu == '2026-11-13') {
+      add_row(
+        .,
+        acct = 'donation from squarespace',
+        amt_acct = -100,
+        memo = 'Gary Cannon donation using squarespace portal',
+        .after = which(.$date_of_dep == '11/25/2026')
+      )
+    } else {
+      .
+    }
+  } %>%
+  # labelling donation cc fee correctly
+  mutate(
+    acct = ifelse(
+      amt_acct == 5.20,
+      'donation, fee_cc',
+      acct
+    )
+  )
+
 
 # save to csv for gnucash
 write.csv(forGnucash, 'forGnucash_jotform.csv', na = '')
